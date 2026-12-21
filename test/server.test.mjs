@@ -127,12 +127,15 @@ test("工具列表", async () => {
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     "create_playlist", "get_album", "get_artist", "get_comments", "get_daily_recommendations",
-    "get_liked_songs", "get_listening_history", "get_login_status", "get_lyrics", "get_playlist",
+    "get_highquality_playlists", "get_liked_songs", "get_listening_history", "get_login_status", "get_lyrics", "get_playlist",
     "get_recent_plays", "get_recommended_playlists", "get_similar_songs", "get_song_detail", "get_toplists", "get_user_playlists",
     "get_user_profile", "like_song", "login_qr_check", "login_qr_start", "logout", "search", "update_playlist_tracks",
   ]);
   assert.ok(
-    !names.includes("play_in_app") && !names.includes("open_in_app") && !names.includes("playback_control"),
+    !names.includes("play_in_app") &&
+      !names.includes("open_in_app") &&
+      !names.includes("get_now_playing") &&
+      !names.includes("playback_control"),
     "默认（远程）模式不提供本机控制",
   );
   const search = tools.find((t) => t.name === "search");
@@ -449,12 +452,90 @@ function fakeRunner(stdout = "ok") {
 test("本机控制：只在本地模式出现，说明文字随模式变化", async () => {
   const local = await connect({}, {}, { localControl: true, platform: "darwin", run: fakeRunner().run });
   const names = (await local.client.listTools()).tools.map((t) => t.name);
-  assert.ok(names.includes("play_in_app") && names.includes("open_in_app") && names.includes("playback_control"));
-  assert.equal(names.length, 26);
+  assert.ok(
+    names.includes("play_in_app") &&
+      names.includes("open_in_app") &&
+      names.includes("get_now_playing") &&
+      names.includes("playback_control"),
+  );
+  assert.equal(names.length, 28);
   assert.match(local.client.getInstructions(), /play_in_app/);
   assert.match(local.client.getInstructions(), /open_in_app/);
+  assert.match(local.client.getInstructions(), /get_now_playing/);
   const remote = await connect({});
   assert.match(remote.client.getInstructions(), /远程模式/);
+});
+
+test("get_highquality_playlists：按标签获取精品歌单与查询标签列表", async () => {
+  const { call, calls } = await connect({
+    "/weapi/playlist/highquality/tags": () => ({
+      code: 200,
+      tags: [{ name: "电子", category: 1 }, { name: "轻音乐", category: 1 }],
+    }),
+    "/weapi/playlist/highquality/list": (d) => {
+      assert.equal(d.cat, "电子");
+      assert.equal(d.limit, 2);
+      assert.equal(d.lasttime, 0);
+      return {
+        code: 200,
+        total: 39,
+        more: true,
+        lasttime: 1657705952000,
+        playlists: [
+          { id: 502767290, name: "冰気电子", creator: { nickname: "up", userId: 10 }, trackCount: 50, copywriter: "荒芜之境" },
+        ],
+      };
+    },
+  });
+  const tags = await call("get_highquality_playlists", { list_tags: true });
+  assert.deepEqual(tags.data.tags, [{ name: "电子", category: 1 }, { name: "轻音乐", category: 1 }]);
+
+  const list = await call("get_highquality_playlists", { cat: "电子", limit: 2 });
+  assert.equal(list.data.cat, "电子");
+  assert.equal(list.data.total, 39);
+  assert.equal(list.data.has_more, true);
+  assert.equal(list.data.lasttime, 1657705952000);
+  assert.equal(list.data.playlists[0].name, "冰気电子");
+  assert.equal(list.data.playlists[0].reason, "荒芜之境");
+  assert.deepEqual(calls.map((c) => c.path), ["/weapi/playlist/highquality/tags", "/weapi/playlist/highquality/list"]);
+});
+
+test("get_now_playing：macOS 读取本机网易云 SQLite，Linux 使用 playerctl", async () => {
+  const playtime = Date.now() - 10_000;
+  const fakeRow = [
+    {
+      playtime,
+      id: "2080462661",
+      jsonStr: JSON.stringify({
+        id: "2080462661",
+        name: "Glitched Universe",
+        duration: 180333,
+        transNames: ["破碎的宇宙"],
+        artists: [{ id: "12073277", name: "削除" }],
+        album: { id: "174329832", name: "Glitched Universe" },
+      }),
+    },
+  ];
+  const mac = fakeRunner(JSON.stringify(fakeRow));
+  const m = await connect({}, {}, { localControl: true, platform: "darwin", run: mac.run, nowPlayingDbPath: "/fake/sqlite_storage.sqlite3" });
+  const r = await m.call("get_now_playing");
+  assert.equal(r.data.source, "netease_local_db");
+  assert.equal(r.data.song.id, 2080462661);
+  assert.equal(r.data.song.name, "Glitched Universe");
+  assert.equal(r.data.song.artists, "削除");
+  assert.deepEqual(r.data.song.artist_ids, [12073277]);
+  assert.equal(r.data.song.album_id, 174329832);
+  assert.equal(r.data.song.alias, "破碎的宇宙");
+  assert.equal(mac.calls[0][0], "sqlite3");
+  assert.deepEqual(mac.calls[0][1].slice(0, 3), ["-readonly", "-json", "/fake/sqlite_storage.sqlite3"]);
+
+  const lin = fakeRunner("Playing\tGlitched Universe\t削除\tGlitched Universe\n");
+  const l = await connect({}, {}, { localControl: true, platform: "linux", run: lin.run });
+  const r2 = await l.call("get_now_playing");
+  assert.equal(r2.data.source, "playerctl");
+  assert.equal(r2.data.status, "Playing");
+  assert.equal(r2.data.title, "Glitched Universe");
+  assert.equal(r2.data.artist, "削除");
 });
 
 test("get_user_profile：获取用户主页详情（含音乐人信息与认证）", async () => {
@@ -609,7 +690,7 @@ test("HTTP 模式：令牌鉴权 + Streamable HTTP", async () => {
     // 1) 令牌放在路径中
     const c1 = new Client({ name: "t", version: "1" });
     await c1.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${token}`)));
-    assert.equal((await c1.listTools()).tools.length, 23);
+    assert.equal((await c1.listTools()).tools.length, 24);
     assert.ok(!(await c1.listTools()).tools.some((t) => t.name === "playback_control"), "HTTP 模式默认不提供本机控制");
     const r = await c1.callTool({ name: "get_album", arguments: { id: 18915 } });
     const album = JSON.parse(r.content[0].text);
@@ -622,7 +703,7 @@ test("HTTP 模式：令牌鉴权 + Streamable HTTP", async () => {
     await c2.connect(
       new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }),
     );
-    assert.equal((await c2.listTools()).tools.length, 23);
+    assert.equal((await c2.listTools()).tools.length, 24);
     await c2.close();
   } finally {
     http.close();

@@ -6,6 +6,9 @@
  * - 播放控制：模拟系统媒体键（播放/暂停、上一首、下一首、音量），作用于系统当前的“正在播放”应用。
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export type Runner = (cmd: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 
@@ -140,4 +143,77 @@ export async function sendMediaKey(action: MediaAction, platform: NodeJS.Platfor
 function errText(err: unknown): string {
   const e = err as { stderr?: string; message?: string };
   return (e?.stderr || e?.message || String(err)).toString().trim().slice(0, 200);
+}
+
+export interface LocalNowPlaying {
+  source: "netease_local_db" | "playerctl";
+  played_at_ms?: number;
+  raw_track?: Record<string, unknown>;
+  title?: string;
+  artist?: string;
+  album?: string;
+  status?: string;
+}
+
+export function macNeteaseDbCandidates(home: string = homedir()): string[] {
+  return [
+    join(home, "Library/Containers/com.netease.163music/Data/Documents/storage/sqlite_storage.sqlite3"),
+    join(home, "Library/Application Support/NeteaseMusic/storage/sqlite_storage.sqlite3"),
+  ];
+}
+
+export async function readNowPlaying(
+  platform: NodeJS.Platform = process.platform,
+  run: Runner = defaultRunner,
+  opts: { dbPath?: string; home?: string } = {},
+): Promise<LocalNowPlaying> {
+  if (platform === "darwin") {
+    const dbPath = opts.dbPath ?? macNeteaseDbCandidates(opts.home).find((p) => existsSync(p));
+    if (!dbPath) {
+      throw new LocalControlError(
+        "未找到本机网易云音乐客户端的播放数据库，请确认已安装并运行过网易云音乐客户端，或改用 get_recent_plays 查看云端播放记录。",
+      );
+    }
+    let out: string;
+    try {
+      out = (
+        await run("sqlite3", [
+          "-readonly",
+          "-json",
+          dbPath,
+          "SELECT playtime, id, jsonStr FROM historyTracks ORDER BY playtime DESC LIMIT 1;",
+        ])
+      ).stdout.trim();
+    } catch (err) {
+      throw new LocalControlError(`读取本机网易云播放记录失败：${errText(err)}`);
+    }
+    if (!out) {
+      throw new LocalControlError("本机网易云客户端暂无播放记录。");
+    }
+    const rows = JSON.parse(out) as Array<{ playtime?: number; id?: string; jsonStr?: string }>;
+    const row = rows[0];
+    if (!row?.jsonStr) {
+      throw new LocalControlError("本机网易云客户端暂无播放记录。");
+    }
+    const raw = JSON.parse(row.jsonStr) as Record<string, unknown>;
+    return {
+      source: "netease_local_db",
+      played_at_ms: typeof row.playtime === "number" ? row.playtime : Number(raw.playtime) || undefined,
+      raw_track: raw,
+    };
+  }
+  if (platform === "linux") {
+    try {
+      const out = (
+        await run("playerctl", ["metadata", "--format", "{{status}}\t{{title}}\t{{artist}}\t{{album}}"])
+      ).stdout.trim();
+      const [status, title, artist, album] = out.split("\t");
+      if (!title) throw new LocalControlError("当前没有检测到正在播放的曲目。");
+      return { source: "playerctl", status, title, artist, album };
+    } catch (err) {
+      if (err instanceof LocalControlError) throw err;
+      throw new LocalControlError(`获取当前播放失败：${errText(err)}。Linux 上需要安装 playerctl 且播放器支持 MPRIS。`);
+    }
+  }
+  throw new LocalControlError("当前系统暂不支持本地实时读取当前播放，请使用 get_recent_plays 查看云端播放记录。");
 }

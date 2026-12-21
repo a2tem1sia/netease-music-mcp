@@ -7,6 +7,8 @@
 ### 新增
 
 - `get_user_profile`：获取用户个人主页详情（昵称、签名、等级、累计听歌数、粉丝/关注数、认证与音乐人信息、主页链接）
+- `get_highquality_playlists`：按风格或场景标签浏览官方精品歌单（支持 `list_tags: true` 查看全部可用标签及 `before` 游标分页）
+- `get_now_playing`（仅本地）：零延迟实时读取本机网易云客户端当前/最近播放的歌曲（macOS 读取本机网易云 SQLite 播放记录，直接返回歌曲 ID，无需辅助功能权限或登录；Linux 使用 `playerctl`）
 - `open_in_app`（仅本地）：在客户端或系统浏览器中打开指定资源页，支持 `target`（`auto` / `app` / `browser`）。macOS 实测网易云桌面端外部 `orpheus://` 协议仅支持播放类资源（如 `song` / `playlist` / `album`），不支持直达 `user` 与 `artist`，因此 `auto` 模式下 `user` 和 `artist` 会自动在系统默认浏览器中打开网页版
 
 ## [0.3.0] - 2026-11-25

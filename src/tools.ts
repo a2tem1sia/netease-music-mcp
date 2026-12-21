@@ -18,6 +18,7 @@ import {
   defaultRunner,
   openUrl,
   orpheusPlayUrl,
+  readNowPlaying,
   sendMediaKey,
   webPageUrl,
 } from "./local.js";
@@ -38,18 +39,21 @@ const BASE_INSTRUCTIONS = `网易云音乐 (music.163.com) 连接器。
 const LOCAL_INSTRUCTIONS = `
 - 本连接器运行在用户自己的电脑上，可以控制电脑上的网易云客户端：play_in_app 让客户端播放指定的歌曲 / 歌单 / 专辑 / 歌手，
   open_in_app 在客户端或系统浏览器中打开指定资源页（用户个人主页和歌手页因桌面端协议限制会自动在浏览器中打开），
+  get_now_playing 实时读取本机网易云客户端当前/最近播放的歌曲（无云端延迟），
   playback_control 发送系统媒体键（播放/暂停、上一首、下一首、音量）。媒体键作用于系统当前“正在播放”的应用。`;
 
 const REMOTE_INSTRUCTIONS = `
 - 当前是远程模式，无法控制用户设备上的播放；需要播放时把结果里的 link 给用户。`;
 
 export interface ServerOptions {
-  /** 是否提供 play_in_app / playback_control（只在连接器运行在用户自己电脑上时开启） */
+  /** 是否提供 play_in_app / open_in_app / get_now_playing / playback_control（只在连接器运行在用户自己电脑上时开启） */
   localControl?: boolean;
   /** 测试用 */
   platform?: NodeJS.Platform;
   /** 测试用 */
   run?: Runner;
+  /** 测试用：覆盖本机网易云数据库路径 */
+  nowPlayingDbPath?: string;
 }
 
 function agoText(ms: number): string {
@@ -557,6 +561,44 @@ export function createServer(client: NeteaseClient, opts: ServerOptions = {}): M
   );
 
   server.registerTool(
+    "get_highquality_playlists",
+    {
+      title: "精品歌单",
+      description:
+        "按风格或场景标签获取网易云官方精品歌单（如 全部 / 华语 / 欧美 / 日语 / 电子 / 轻音乐 / ACG / 怀旧 / 夜晚 / 学习）。" +
+        "设置 list_tags=true 可查看所有可用标签。无需登录。",
+      inputSchema: {
+        cat: z.string().min(1).default("全部").describe("精品歌单标签，默认 全部"),
+        limit: limit(20, 100),
+        before: z.coerce.number().int().min(0).default(0).describe("分页游标：传入上次返回的 lasttime 获取下一页，默认 0"),
+        list_tags: z.boolean().default(false).describe("设为 true 时仅返回全部可用的精品歌单标签列表"),
+      },
+      annotations: { title: "精品歌单", ...READ },
+    },
+    ({ cat, limit, before, list_tags }) =>
+      run(async () => {
+        if (list_tags) {
+          const { body } = await client.request("/api/playlist/highquality/tags", {}, { fallback: "eapi" });
+          return {
+            tags: (body.tags ?? []).map((t: any) => ({ name: t.name, category: t.category })),
+          };
+        }
+        const { body } = await client.request(
+          "/api/playlist/highquality/list",
+          { cat, limit, lasttime: before, total: true },
+          { fallback: "eapi" },
+        );
+        return {
+          cat,
+          total: body.total,
+          has_more: Boolean(body.more),
+          lasttime: body.lasttime,
+          playlists: (body.playlists ?? []).map(F.playlist),
+        };
+      }),
+  );
+
+  server.registerTool(
     "get_user_profile",
     {
       title: "用户主页详情",
@@ -786,6 +828,46 @@ export function createServer(client: NeteaseClient, opts: ServerOptions = {}): M
             opened_in: "app",
             url,
             note: "已在网易云客户端打开。",
+          };
+        }),
+    );
+
+    server.registerTool(
+      "get_now_playing",
+      {
+        title: "当前正在播放",
+        description:
+          "实时读取这台电脑上网易云客户端当前（或刚刚）播放的歌曲，零延迟，不需要登录，可直接拿到歌曲 ID 用于查歌词、看评论或收藏。" +
+          "（macOS 读取本机网易云播放数据库；Linux 通过 playerctl 读取。）",
+        inputSchema: {},
+        annotations: { title: "当前正在播放", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      () =>
+        run(async () => {
+          const info = await readNowPlaying(platform, runner, { dbPath: opts.nowPlayingDbPath });
+          if (info.source === "netease_local_db" && info.raw_track) {
+            const raw: any = info.raw_track;
+            const normalized = {
+              ...raw,
+              id: Number(raw.id) || raw.id,
+              artists: (raw.artists ?? []).map((a: any) => ({ ...a, id: Number(a.id) || a.id })),
+              album: raw.album ? { ...raw.album, id: Number(raw.album.id) || raw.album.id } : undefined,
+            };
+            const song = F.song(normalized);
+            return {
+              source: info.source,
+              song,
+              played_at: F.dateTime(info.played_at_ms),
+              ago: info.played_at_ms ? agoText(Date.now() - info.played_at_ms) : undefined,
+              note: "来自本机网易云客户端实时播放记录（无云端延迟）。",
+            };
+          }
+          return {
+            source: info.source,
+            status: info.status,
+            title: info.title,
+            artist: info.artist,
+            album: info.album,
           };
         }),
     );
