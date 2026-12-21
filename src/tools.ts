@@ -10,8 +10,10 @@ import { parseCookieString } from "./cookies.js";
 import * as F from "./format.js";
 import {
   APP_RESOURCE_TYPES,
+  BROWSER_ONLY_OPEN_TYPES,
   MEDIA_ACTIONS,
   OPEN_RESOURCE_TYPES,
+  OPEN_TARGETS,
   type Runner,
   defaultRunner,
   openUrl,
@@ -35,7 +37,7 @@ const BASE_INSTRUCTIONS = `网易云音乐 (music.163.com) 连接器。
 
 const LOCAL_INSTRUCTIONS = `
 - 本连接器运行在用户自己的电脑上，可以控制电脑上的网易云客户端：play_in_app 让客户端播放指定的歌曲 / 歌单 / 专辑 / 歌手，
-  open_in_app 在客户端或系统浏览器中打开指定资源页（用户个人主页会自动在浏览器中打开），
+  open_in_app 在客户端或系统浏览器中打开指定资源页（用户个人主页和歌手页因桌面端协议限制会自动在浏览器中打开），
   playback_control 发送系统媒体键（播放/暂停、上一首、下一首、音量）。媒体键作用于系统当前“正在播放”的应用。`;
 
 const REMOTE_INSTRUCTIONS = `
@@ -743,28 +745,37 @@ export function createServer(client: NeteaseClient, opts: ServerOptions = {}): M
       {
         title: "在客户端或浏览器中打开",
         description:
-          "在这台电脑上打开指定的网易云音乐页面：歌曲、歌单、专辑、歌手或电台会通过 orpheus:// 在网易云客户端中打开；" +
-          "用户个人主页（user）因网易云桌面端协议不支持外部直达，会自动用系统默认浏览器打开网页版主页。",
+          "在这台电脑上打开指定的网易云音乐页面：默认（target=auto）对 song / playlist / album / djradio 通过 orpheus:// 在网易云客户端中打开，" +
+          "对 user（用户个人主页）和 artist（歌手页）因网易云桌面端外部协议不支持直达，自动用系统默认浏览器打开网页版；也可通过 target 手动指定 app 或 browser。",
         inputSchema: {
           type: z
             .enum(OPEN_RESOURCE_TYPES)
-            .describe("user 用户个人主页 / song 歌曲 / playlist 歌单 / album 专辑 / artist 歌手 / djradio 电台"),
+            .describe("user 用户个人主页 / artist 歌手页 / song 歌曲 / playlist 歌单 / album 专辑 / djradio 电台"),
           id: id("要打开的资源"),
+          target: z
+            .enum(OPEN_TARGETS)
+            .default("auto")
+            .describe("auto 自动（user/artist 走浏览器，其余走客户端）/ app 强制客户端 / browser 强制浏览器"),
         },
         annotations: { title: "在客户端或浏览器中打开", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       },
-      ({ type, id }) =>
+      ({ type, id, target }) =>
         run(async () => {
           const url = webPageUrl(type, id);
-          if (type === "user") {
+          const useBrowser = type === "user" || target === "browser" || (target === "auto" && BROWSER_ONLY_OPEN_TYPES.has(type));
+          if (useBrowser) {
             await openUrl(url, platform, runner);
+            const reason =
+              target === "browser"
+                ? "已在系统默认浏览器中打开。"
+                : "网易云桌面端外部协议不支持直达该页面，已在系统默认浏览器中打开网页版。";
             return {
               success: true,
               type,
               id,
               opened_in: "browser",
               url,
-              note: "网易云桌面端协议不支持外部直达用户个人主页，已在系统默认浏览器中打开网页版主页。",
+              note: reason,
             };
           }
           await openUrl(orpheusPlayUrl(type, id), platform, runner);

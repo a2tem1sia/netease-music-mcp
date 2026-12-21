@@ -30,6 +30,12 @@ export type AppResourceType = (typeof APP_RESOURCE_TYPES)[number];
 export const OPEN_RESOURCE_TYPES = [...APP_RESOURCE_TYPES, "user"] as const;
 export type OpenResourceType = (typeof OPEN_RESOURCE_TYPES)[number];
 
+export const OPEN_TARGETS = ["auto", "app", "browser"] as const;
+export type OpenTarget = (typeof OPEN_TARGETS)[number];
+
+/** 网易云桌面端 orpheus:// 外部协议实测不支持直达的资源类型（auto 模式下自动改用系统浏览器打开网页版） */
+export const BROWSER_ONLY_OPEN_TYPES = new Set<OpenResourceType>(["user", "artist"]);
+
 export function orpheusPlayUrl(type: AppResourceType, id: number | string): string {
   const payload = JSON.stringify({ type, id: String(id), cmd: "play", channel: "webset" });
   return "orpheus://" + Buffer.from(payload, "utf8").toString("base64");

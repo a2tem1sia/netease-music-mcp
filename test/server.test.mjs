@@ -502,7 +502,7 @@ test("get_user_profile：获取用户主页详情（含音乐人信息与认证�
   });
 });
 
-test("open_in_app：user 用浏览器打开网页主页，其余资源通过 orpheus:// 在客户端打开", async () => {
+test("open_in_app：auto 模式下 user/artist 用浏览器打开，其余资源通过 orpheus:// 在客户端打开，支持 target 覆盖", async () => {
   const { run, calls } = fakeRunner();
   const { call } = await connect({}, {}, { localControl: true, platform: "darwin", run });
 
@@ -514,12 +514,22 @@ test("open_in_app：user 用浏览器打开网页主页，其余资源通过 orp
 
   const artistRes = await call("open_in_app", { type: "artist", id: 46278925 });
   assert.equal(artistRes.data.success, true);
-  assert.equal(artistRes.data.opened_in, "app");
+  assert.equal(artistRes.data.opened_in, "browser");
   assert.equal(artistRes.data.url, "https://music.163.com/#/artist?id=46278925");
-  assert.equal(calls[1][0], "open");
-  assert.deepEqual(JSON.parse(Buffer.from(calls[1][1][0].slice(10), "base64").toString()), {
-    type: "artist", id: "46278925", cmd: "play", channel: "webset",
+  assert.deepEqual(calls[1], ["open", ["https://music.163.com/#/artist?id=46278925"]]);
+
+  const albumRes = await call("open_in_app", { type: "album", id: 174329832 });
+  assert.equal(albumRes.data.success, true);
+  assert.equal(albumRes.data.opened_in, "app");
+  assert.equal(albumRes.data.url, "https://music.163.com/#/album?id=174329832");
+  assert.equal(calls[2][0], "open");
+  assert.deepEqual(JSON.parse(Buffer.from(calls[2][1][0].slice(10), "base64").toString()), {
+    type: "album", id: "174329832", cmd: "play", channel: "webset",
   });
+
+  const browserAlbum = await call("open_in_app", { type: "album", id: 174329832, target: "browser" });
+  assert.equal(browserAlbum.data.opened_in, "browser");
+  assert.deepEqual(calls[3], ["open", ["https://music.163.com/#/album?id=174329832"]]);
 });
 
 test("play_in_app：用网页版同款 orpheus 链接让客户端播放", async () => {
