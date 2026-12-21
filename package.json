@@ -52,7 +52,7 @@
     "pack:gemini": "npm run build && node scripts/pack-gemini.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "qrcode": "^1.5.4",
     "zod": "^4.6.7"
   },
@@ -60,7 +60,7 @@
     "@anthropic-ai/mcpb": "^2.1.2",
     "@types/node": "^20.19.43",
     "@types/qrcode": "^1.5.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "tmp": "^0.2.6",
