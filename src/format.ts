@@ -138,6 +138,30 @@ export function user(u: Any) {
   });
 }
 
+export function userProfile(data: Any) {
+  const p = data?.profile;
+  if (!p) return undefined;
+  const auth = (p.allAuthTypes ?? []).map((a: Any) => a?.desc).filter(Boolean);
+  return compact({
+    user_id: p.userId,
+    nickname: p.nickname,
+    signature: p.signature ? String(p.signature).trim() : undefined,
+    level: data.level,
+    listen_songs: data.listenSongs,
+    followers: p.followeds,
+    following: p.follows,
+    playlist_count: p.playlistCount,
+    event_count: p.eventCount,
+    created: date(data.createTime ?? p.createTime),
+    vip: p.vipType ? true : undefined,
+    artist_id: p.artistId || undefined,
+    artist_name: p.artistName || undefined,
+    auth: auth.length ? auth.join(" / ") : undefined,
+    avatar: p.avatarUrl,
+    link: `${WEB}/user/home?id=${p.userId}`,
+  });
+}
+
 export function podcast(r: Any) {
   if (!r) return undefined;
   return compact({

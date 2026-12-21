@@ -27,9 +27,17 @@ export class LocalControlError extends Error {
 export const APP_RESOURCE_TYPES = ["song", "playlist", "album", "artist", "djradio"] as const;
 export type AppResourceType = (typeof APP_RESOURCE_TYPES)[number];
 
+export const OPEN_RESOURCE_TYPES = [...APP_RESOURCE_TYPES, "user"] as const;
+export type OpenResourceType = (typeof OPEN_RESOURCE_TYPES)[number];
+
 export function orpheusPlayUrl(type: AppResourceType, id: number | string): string {
   const payload = JSON.stringify({ type, id: String(id), cmd: "play", channel: "webset" });
   return "orpheus://" + Buffer.from(payload, "utf8").toString("base64");
+}
+
+export function webPageUrl(type: OpenResourceType, id: number | string): string {
+  if (type === "user") return `https://music.163.com/#/user/home?id=${id}`;
+  return `https://music.163.com/#/${type}?id=${id}`;
 }
 
 export async function openUrl(url: string, platform: NodeJS.Platform = process.platform, run: Runner = defaultRunner) {
@@ -38,9 +46,12 @@ export async function openUrl(url: string, platform: NodeJS.Platform = process.p
     else if (platform === "win32") await run("rundll32", ["url.dll,FileProtocolHandler", url]);
     else await run("xdg-open", [url]);
   } catch (err) {
-    throw new LocalControlError(
-      `无法打开网易云音乐客户端：${errText(err)}。请确认电脑上安装了网易云音乐客户端（https://music.163.com/#/download）。`,
-    );
+    if (url.startsWith("orpheus://")) {
+      throw new LocalControlError(
+        `无法打开网易云音乐客户端：${errText(err)}。请确认电脑上安装了网易云音乐客户端（https://music.163.com/#/download）。`,
+      );
+    }
+    throw new LocalControlError(`无法在浏览器中打开链接：${errText(err)}。`);
   }
 }
 

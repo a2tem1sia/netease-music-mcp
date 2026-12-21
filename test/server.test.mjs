@@ -129,9 +129,12 @@ test("工具列表", async () => {
     "create_playlist", "get_album", "get_artist", "get_comments", "get_daily_recommendations",
     "get_liked_songs", "get_listening_history", "get_login_status", "get_lyrics", "get_playlist",
     "get_recent_plays", "get_recommended_playlists", "get_similar_songs", "get_song_detail", "get_toplists", "get_user_playlists",
-    "like_song", "login_qr_check", "login_qr_start", "logout", "search", "update_playlist_tracks",
+    "get_user_profile", "like_song", "login_qr_check", "login_qr_start", "logout", "search", "update_playlist_tracks",
   ]);
-  assert.ok(!names.includes("play_in_app") && !names.includes("playback_control"), "默认（远程）模式不提供本机控制");
+  assert.ok(
+    !names.includes("play_in_app") && !names.includes("open_in_app") && !names.includes("playback_control"),
+    "默认（远程）模式不提供本机控制",
+  );
   const search = tools.find((t) => t.name === "search");
   assert.equal(search.inputSchema.properties.type.default, "song");
   assert.equal(search.annotations.readOnlyHint, true);
@@ -446,11 +449,77 @@ function fakeRunner(stdout = "ok") {
 test("本机控制：只在本地模式出现，说明文字随模式变化", async () => {
   const local = await connect({}, {}, { localControl: true, platform: "darwin", run: fakeRunner().run });
   const names = (await local.client.listTools()).tools.map((t) => t.name);
-  assert.ok(names.includes("play_in_app") && names.includes("playback_control"));
-  assert.equal(names.length, 24);
+  assert.ok(names.includes("play_in_app") && names.includes("open_in_app") && names.includes("playback_control"));
+  assert.equal(names.length, 26);
   assert.match(local.client.getInstructions(), /play_in_app/);
+  assert.match(local.client.getInstructions(), /open_in_app/);
   const remote = await connect({});
   assert.match(remote.client.getInstructions(), /远程模式/);
+});
+
+test("get_user_profile：获取用户主页详情（含音乐人信息与认证）", async () => {
+  const { call, calls } = await connect({
+    "/weapi/v1/user/detail/469505132": () => ({
+      code: 200,
+      level: 9,
+      listenSongs: 12345,
+      createTime: Date.UTC(2017, 4, 1),
+      profile: {
+        userId: 469505132,
+        nickname: "初云CLoudie",
+        signature: "  Artcore 制作  ",
+        followeds: 1468,
+        follows: 52,
+        playlistCount: 4,
+        eventCount: 10,
+        vipType: 11,
+        artistId: 46278925,
+        artistName: "初云CLoudie",
+        allAuthTypes: [{ desc: "网易音乐人" }],
+        avatarUrl: "https://example.com/a.jpg",
+      },
+    }),
+  });
+  const { data } = await call("get_user_profile", { uid: 469505132 });
+  assert.deepEqual(calls.map((c) => c.path), ["/weapi/v1/user/detail/469505132"]);
+  assert.deepEqual(data.user, {
+    user_id: 469505132,
+    nickname: "初云CLoudie",
+    signature: "Artcore 制作",
+    level: 9,
+    listen_songs: 12345,
+    followers: 1468,
+    following: 52,
+    playlist_count: 4,
+    event_count: 10,
+    created: "2017-05-01",
+    vip: true,
+    artist_id: 46278925,
+    artist_name: "初云CLoudie",
+    auth: "网易音乐人",
+    avatar: "https://example.com/a.jpg",
+    link: "https://music.163.com/#/user/home?id=469505132",
+  });
+});
+
+test("open_in_app：user 用浏览器打开网页主页，其余资源通过 orpheus:// 在客户端打开", async () => {
+  const { run, calls } = fakeRunner();
+  const { call } = await connect({}, {}, { localControl: true, platform: "darwin", run });
+
+  const userRes = await call("open_in_app", { type: "user", id: 469505132 });
+  assert.equal(userRes.data.success, true);
+  assert.equal(userRes.data.opened_in, "browser");
+  assert.equal(userRes.data.url, "https://music.163.com/#/user/home?id=469505132");
+  assert.deepEqual(calls[0], ["open", ["https://music.163.com/#/user/home?id=469505132"]]);
+
+  const artistRes = await call("open_in_app", { type: "artist", id: 46278925 });
+  assert.equal(artistRes.data.success, true);
+  assert.equal(artistRes.data.opened_in, "app");
+  assert.equal(artistRes.data.url, "https://music.163.com/#/artist?id=46278925");
+  assert.equal(calls[1][0], "open");
+  assert.deepEqual(JSON.parse(Buffer.from(calls[1][1][0].slice(10), "base64").toString()), {
+    type: "artist", id: "46278925", cmd: "play", channel: "webset",
+  });
 });
 
 test("play_in_app：用网页版同款 orpheus 链接让客户端播放", async () => {
@@ -530,7 +599,7 @@ test("HTTP 模式：令牌鉴权 + Streamable HTTP", async () => {
     // 1) 令牌放在路径中
     const c1 = new Client({ name: "t", version: "1" });
     await c1.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${token}`)));
-    assert.equal((await c1.listTools()).tools.length, 22);
+    assert.equal((await c1.listTools()).tools.length, 23);
     assert.ok(!(await c1.listTools()).tools.some((t) => t.name === "playback_control"), "HTTP 模式默认不提供本机控制");
     const r = await c1.callTool({ name: "get_album", arguments: { id: 18915 } });
     const album = JSON.parse(r.content[0].text);
@@ -543,7 +612,7 @@ test("HTTP 模式：令牌鉴权 + Streamable HTTP", async () => {
     await c2.connect(
       new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }),
     );
-    assert.equal((await c2.listTools()).tools.length, 22);
+    assert.equal((await c2.listTools()).tools.length, 23);
     await c2.close();
   } finally {
     http.close();

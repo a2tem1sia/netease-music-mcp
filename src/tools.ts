@@ -8,7 +8,17 @@ import { z } from "zod";
 import { NeteaseClient, NeteaseError } from "./client.js";
 import { parseCookieString } from "./cookies.js";
 import * as F from "./format.js";
-import { APP_RESOURCE_TYPES, MEDIA_ACTIONS, type Runner, defaultRunner, openUrl, orpheusPlayUrl, sendMediaKey } from "./local.js";
+import {
+  APP_RESOURCE_TYPES,
+  MEDIA_ACTIONS,
+  OPEN_RESOURCE_TYPES,
+  type Runner,
+  defaultRunner,
+  openUrl,
+  orpheusPlayUrl,
+  sendMediaKey,
+  webPageUrl,
+} from "./local.js";
 
 export const SERVER_NAME = "netease-music";
 export const SERVER_VERSION = "0.3.0";
@@ -25,6 +35,7 @@ const BASE_INSTRUCTIONS = `网易云音乐 (music.163.com) 连接器。
 
 const LOCAL_INSTRUCTIONS = `
 - 本连接器运行在用户自己的电脑上，可以控制电脑上的网易云客户端：play_in_app 让客户端播放指定的歌曲 / 歌单 / 专辑 / 歌手，
+  open_in_app 在客户端或系统浏览器中打开指定资源页（用户个人主页会自动在浏览器中打开），
   playback_control 发送系统媒体键（播放/暂停、上一首、下一首、音量）。媒体键作用于系统当前“正在播放”的应用。`;
 
 const REMOTE_INSTRUCTIONS = `
@@ -544,6 +555,24 @@ export function createServer(client: NeteaseClient, opts: ServerOptions = {}): M
   );
 
   server.registerTool(
+    "get_user_profile",
+    {
+      title: "用户主页详情",
+      description: "获取用户的个人主页信息（昵称、签名、等级、累计听歌数、粉丝/关注数、认证与音乐人信息、主页链接）。不传 uid 时查询当前登录用户。",
+      inputSchema: { uid: uidParam },
+      annotations: { title: "用户主页详情", ...READ },
+    },
+    ({ uid }) =>
+      run(async () => {
+        const userId = await resolveUid(client, uid);
+        const { body } = await client.request(`/api/v1/user/detail/${userId}`, {}, { fallback: "eapi" });
+        const profile = F.userProfile(body);
+        if (!profile) throw new NeteaseError(`未找到用户（ID: ${userId}）。`, 404, body);
+        return { user: profile };
+      }),
+  );
+
+  server.registerTool(
     "get_liked_songs",
     {
       title: "我喜欢的音乐",
@@ -705,6 +734,47 @@ export function createServer(client: NeteaseClient, opts: ServerOptions = {}): M
             id,
             name,
             note: "已让网易云客户端播放。如果客户端只打开了页面而没有开始播放，可以再调用 playback_control（play_pause）。",
+          };
+        }),
+    );
+
+    server.registerTool(
+      "open_in_app",
+      {
+        title: "在客户端或浏览器中打开",
+        description:
+          "在这台电脑上打开指定的网易云音乐页面：歌曲、歌单、专辑、歌手或电台会通过 orpheus:// 在网易云客户端中打开；" +
+          "用户个人主页（user）因网易云桌面端协议不支持外部直达，会自动用系统默认浏览器打开网页版主页。",
+        inputSchema: {
+          type: z
+            .enum(OPEN_RESOURCE_TYPES)
+            .describe("user 用户个人主页 / song 歌曲 / playlist 歌单 / album 专辑 / artist 歌手 / djradio 电台"),
+          id: id("要打开的资源"),
+        },
+        annotations: { title: "在客户端或浏览器中打开", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      },
+      ({ type, id }) =>
+        run(async () => {
+          const url = webPageUrl(type, id);
+          if (type === "user") {
+            await openUrl(url, platform, runner);
+            return {
+              success: true,
+              type,
+              id,
+              opened_in: "browser",
+              url,
+              note: "网易云桌面端协议不支持外部直达用户个人主页，已在系统默认浏览器中打开网页版主页。",
+            };
+          }
+          await openUrl(orpheusPlayUrl(type, id), platform, runner);
+          return {
+            success: true,
+            type,
+            id,
+            opened_in: "app",
+            url,
+            note: "已在网易云客户端打开。",
           };
         }),
     );

@@ -17,13 +17,13 @@
 | 分类 | 工具 | 说明 | 需要登录 |
 |---|---|---|---|
 | 搜索 | `search` | 歌曲 / 专辑 / 歌手 / 歌单 / 用户 / 按歌词搜歌 / 播客 | |
-| 详情 | `get_song_detail` `get_album` `get_artist` `get_playlist` | 批量歌曲信息、专辑曲目、歌手简介 + 热门歌曲 + 专辑、歌单曲目（分页） | |
+| 详情 | `get_song_detail` `get_album` `get_artist` `get_playlist` `get_user_profile` | 批量歌曲信息、专辑曲目、歌手简介 + 热门歌曲 + 专辑、歌单曲目（分页）、用户个人主页详情 | |
 | 歌词 | `get_lyrics` | 原文 + 中文翻译 + 罗马音，可选保留时间轴 | |
 | 发现 | `get_toplists` `get_similar_songs` `get_comments` | 官方排行榜、相似歌曲、热门评论 / 最新评论 | |
 | 登录 | `login_qr_start` `login_qr_check` `get_login_status` `logout` | 扫码登录，登录状态自动保存 | |
 | 我的 | `get_daily_recommendations` `get_recommended_playlists` `get_liked_songs` `get_user_playlists` `get_listening_history` `get_recent_plays` | 每日推荐、推荐歌单、我喜欢的音乐、我的歌单、听歌排行、最近播放 | ✅ |
 | 修改 | `like_song` `create_playlist` `update_playlist_tracks` | 收藏 / 取消收藏、新建歌单、歌单加歌 / 删歌 | ✅ |
-| 播放（仅电脑本地） | `play_in_app` `playback_control` | 让网易云客户端播放指定歌曲 / 歌单 / 专辑，播放 / 暂停、切歌、音量（见[控制播放](#控制播放仅电脑本地)） | |
+| 播放与打开（仅电脑本地） | `play_in_app` `open_in_app` `playback_control` | 让网易云客户端播放或打开指定资源（用户主页自动在浏览器打开），播放 / 暂停、切歌、音量（见[控制播放](#控制播放仅电脑本地)） | |
 
 结果里的 `link` 是网页链接，点开就能在浏览器或 App 里播放。
 
@@ -31,7 +31,7 @@
 
 ```mermaid
 flowchart LR
-  C["Claude · Gemini<br/>（以及其它 MCP 客户端）"] -- "MCP (stdio 或 HTTP)" --> S["netease-music-mcp<br/>24 个工具"]
+  C["Claude · Gemini<br/>（以及其它 MCP 客户端）"] -- "MCP (stdio 或 HTTP)" --> S["netease-music-mcp<br/>26 个工具"]
   S -- "weapi（网页版加密）" --> W["music.163.com"]
   S -- "eapi（PC 客户端加密）" --> E["interfacepc.music.163.com"]
   S -. "登录状态" .-> K[("~/.netease-music-mcp/cookie.json")]
@@ -142,9 +142,10 @@ Google 为 Gemini 网页版推出了开发者模式（Gemini Apps Developer Mode
 
 ## 控制播放（仅电脑本地）
 
-连接器装在你自己的电脑上（Claude Desktop 扩展、Claude Code）时，会多出两个工具：
+连接器装在你自己的电脑上（Claude Desktop 扩展、Claude Code）时，会多出三个工具：
 
 - **`play_in_app`**：让电脑上的网易云客户端播放指定的歌曲、歌单、专辑、歌手热门歌曲或电台，客户端没开时会先启动。用的是网页版「在客户端播放」按钮同款的 `orpheus://` 链接。
+- **`open_in_app`**：在电脑上打开指定的网易云音乐页面（`song` / `playlist` / `album` / `artist` / `djradio` 通过 `orpheus://` 在客户端打开；`user` 用户个人主页因桌面端外部协议不支持直达，会自动用系统默认浏览器打开网页版主页）。
 - **`playback_control`**：播放 / 暂停、上一首、下一首、调节音量、静音。通过系统媒体键实现，作用于系统当前"正在播放"的应用（正在用网易云听歌时就是网易云）；音量调节的是系统音量。
   - **macOS**：第一次使用会弹出授权提示，到 **系统设置 → 隐私与安全性 → 辅助功能** 里打开 Claude（Claude Code 则是你的终端 App）。
   - **Windows**：不需要额外设置。
@@ -229,7 +230,7 @@ src/
 
 **netease-music-mcp** is an unofficial [MCP](https://modelcontextprotocol.io) server that connects Claude, Gemini and other MCP clients to [NetEase Cloud Music](https://music.163.com) (网易云音乐), China's popular music streaming service. It is not affiliated with NetEase.
 
-- **24 tools** (22 in remote mode): search (songs, albums, artists, playlists, users, lyrics, podcasts); song, album, artist and playlist details; lyrics with translations; comments; charts; similar songs; QR-code login; daily recommendations; liked songs; your playlists; listening history; editing playlists or liking songs; and, when running on your own computer, playing songs or playlists in the NetEase desktop client and controlling playback through system media keys. Claude asks before any change to your account.
+- **26 tools** (23 in remote mode): search (songs, albums, artists, playlists, users, lyrics, podcasts); song, album, artist, playlist and user profile details; lyrics with translations; comments; charts; similar songs; QR-code login; daily recommendations; liked songs; your playlists; listening history; editing playlists or liking songs; and, when running on your own computer, playing or opening resources in the NetEase desktop client (user profiles open in the system browser) and controlling playback through system media keys. Claude asks before any change to your account.
 - **Install**: download the `.mcpb` from [Releases](https://github.com/a2tem1sia/netease-music-mcp/releases/latest) and open it in Claude Desktop, or run `claude mcp add netease-music -- node /path/to/dist/index.js` for Claude Code. `node dist/index.js --http` serves Streamable HTTP with token auth for claude.ai custom connectors.
 - **Gemini CLI**: `gemini extensions install https://github.com/a2tem1sia/netease-music-mcp` installs a prebuilt extension from the latest release.
 - **Login**: say "log in to NetEase Cloud Music" and scan the QR code with the NetEase app, or set `NETEASE_COOKIE` to your `MUSIC_U` cookie.
